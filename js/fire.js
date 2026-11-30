@@ -225,6 +225,14 @@ if (FIRE.on) {
       await FIRE.fs.doc('meta/stats').set(data, { merge: true });
     } catch (e) { }
   };
+  /* справочник для формы регистрации обновляется сразу после сохранения настроек администратором,
+     а не только при следующем входе (раньше новое отделение не появлялось в регистрации) */
+  const _ssave = Settings.save;
+  Settings.save = async function () {
+    const r = await _ssave.apply(this, arguments);
+    if (FIRE.signedIn() && FIRE.mem && FIRE.mem.admin) { clearTimeout(FIRE._statsT); FIRE._statsT = setTimeout(() => FIRE.pushStats(), 300); }
+    return r;
+  };
   /* администратор: заявки из signups переносятся в обычный список пользователей со статусом «ожидает» */
   FIRE.watchSignups = function () {
     if (FIRE.unsub.signups || !FIRE.mem || !FIRE.mem.admin) return;
