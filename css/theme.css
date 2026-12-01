@@ -731,3 +731,9 @@ html[data-theme=dark] .splash .sp-track{stroke:#5BB0F6;opacity:.14}
 @keyframes sp-dots{0%{content:""}25%{content:"."}50%{content:".."}75%{content:"..."}}
 @keyframes sp-in{from{opacity:0}to{opacity:1}}
 @media (prefers-reduced-motion:reduce){.splash .sp-snake{animation:none;stroke-dasharray:none}}
+
+/* ---------- учебный режим: заполнение базы при входе ---------- */
+.tr-fill{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:90;display:flex;align-items:center;gap:10px;padding:10px 16px;border-radius:12px;background:var(--surface);border:1px solid var(--line);box-shadow:var(--sh2);font-size:13px;color:var(--ink2)}
+.tr-fill i{width:14px;height:14px;border-radius:50%;border:2px solid var(--accent-line);border-top-color:var(--navy);animation:trf-spin .8s linear infinite}
+.tr-fill.ok i{animation:none;border-color:var(--ok);background:var(--ok)}
+@keyframes trf-spin{to{transform:rotate(360deg)}}
