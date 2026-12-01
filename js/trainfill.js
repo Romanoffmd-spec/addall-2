@@ -8,13 +8,15 @@
 const TrainFill = {
   VERSION: 1,
   running: null,
+  ready: false,
   REGS: [['tnt', 'Учебный регистр TNT (рак прямой кишки)', 14], ['hernia', 'Учебный регистр грыж', 12], ['surgaudit', 'Учебный хирургический аудит', 14]],
   async done() { const s = await DB.get('settings', 'main'); return (s?.trainFilled || 0) >= this.VERSION; },
   async mark() { const s = (await DB.get('settings', 'main')) || { id: 'main' }; await DB.rawPut('settings', { ...s, trainFilled: this.VERSION }); },
   step: async (name, fn) => { try { await fn(); } catch (e) { console.warn('TrainFill ' + name + ':', e && e.message); } },
   run() { return (this.running ||= this.fill().finally(() => { this.running = null; })); },
   async fill() {
-    if (!TRAIN || !Auth.user || await this.done()) return false;
+    if (!TRAIN || !Auth.user) return false;
+    if (await this.done()) { this.ready = true; return false; }
     const note = document.createElement('div');
     note.id = 'trFillNote'; note.className = 'tr-fill'; note.setAttribute('role', 'status');
     note.innerHTML = '<i></i><span>Готовлю учебную базу: пациенты, анкеты, запросы, МДК и журналы…</span>';
@@ -101,9 +103,12 @@ const TrainFill = {
           approvalFingerprints: {}, byCenter: [], note: 'Учебный выпуск: пример версии отчёта за период', acceptedBy: Auth.user.name, acceptedAt: nowISO(), synthetic: true }, 'учебный выпуск отчёта');
       });
       await this.mark();
+      this.ready = true;
       note.classList.add('ok'); note.querySelector('span').textContent = 'Учебная база готова: во всех разделах есть примеры';
       setTimeout(() => note.remove(), 3500);
-      if (Auth.user) await App.route();
+      /* страницу перерисовываем, только если открыта главная: иначе можно стереть то, что человек уже начал вводить */
+      if (Auth.user && /^#?(home)?$/.test(location.hash)) await App.route();
+      else if (typeof App.nav === 'function') await App.nav();
       return true;
     } catch (e) { note.remove(); console.warn('TrainFill:', e); return false; }
   }
