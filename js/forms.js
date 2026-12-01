@@ -135,9 +135,11 @@ const FX = {
 const RESERVED = new Set('break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof new null return super switch this throw true try typeof var void while with yield let static implements interface package private protected public await arguments eval'.split(' '));
 function evalFormula(formula, vars) {
   try {
-    const keys = Object.keys(vars).filter(k => /^[A-Za-z_Ѐ-ӿ][\wЀ-ӿ]*$/.test(k));
-    const fn = new Function(...keys, ...Object.keys(FX), `"use strict"; return (${formula});`);
-    const v = fn(...keys.map(k => vars[k]), ...Object.values(FX));
+    const keys = Object.keys(vars).filter(k => /^[A-Za-z_Ѐ-ӿ][\wЀ-ӿ]*$/.test(k) && !RESERVED.has(k));
+    /* поле с тем же именем, что у функции (например pt: pT и pt(): баллы), раньше давало повтор параметра и формула всегда была пустой; поле важнее */
+    const fx = Object.keys(FX).filter(k => !keys.includes(k));
+    const fn = new Function(...keys, ...fx, `"use strict"; return (${formula});`);
+    const v = fn(...keys.map(k => vars[k]), ...fx.map(k => FX[k]));
     return (v === undefined || (typeof v === 'number' && !isFinite(v))) ? null : v;
   } catch (e) { return null; }
 }
