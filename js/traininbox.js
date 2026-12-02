@@ -83,14 +83,15 @@ const TrainInbox = {
     if (!reg) throw new Error('Регистр не найден');
     const prompt = DocumentSchema.extract(reg, [], null), doc = { text: item.document.text };
     /* демонстрационный ИИ отвечает сразу, без паузы, чтобы очередь открывалась мгновенно */
-    const raw = AI.parse(AI.cfg().provider === 'demo' ? AIDemo.answer(prompt, doc) : await AI.call(prompt, doc));
+    /* учебные документы при первой сборке разбираются демо-ИИ (одинаково у всех и без ожидания); повторный разбор кнопкой идёт через подключённую модель */
+    const raw = AI.parse(AI.cfg().provider === 'demo' || this.building ? AIDemo.answer(prompt, doc) : await AI.call(prompt, doc));
     return { ...item, raw: { events: raw.events || [], warnings: raw.warnings || [] }, status: 'review', processedAt: nowISO(), schemaVersion: reg.version || 1, error: '' };
   },
 
   /* две «общие папки» с автопилотом и ручные загрузки. Ночью ИИ сам разобрал документы из папок: завёл новых пациентов,
      дополнил карточку знакомого пациента и разнёс выписку, которая подходит к обоим регистрам, в оба. Ручные загрузки и
      документ без даты рождения ждут координатора. */
-  seed() { return (this.seeding ||= this.build().finally(() => { this.seeding = null; })); },
+  seed() { return (this.seeding ||= (this.building = true, this.build().finally(() => { this.seeding = null; this.building = false; }))); },
   async build() {
     let st = this.state();
     const regsNow = await DB.all('registries');
