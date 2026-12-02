@@ -14,7 +14,12 @@ const TrainFill = {
   /* метка хранится и в Settings.data: иначе любое сохранение настроек затирало её, и база заполнялась повторно */
   async mark() { const s = (await DB.get('settings', 'main')) || { id: 'main' }; await DB.rawPut('settings', { ...s, trainFilled: this.VERSION }); if (Settings.data) Settings.data.trainFilled = this.VERSION; },
   step: async (name, fn) => { try { await fn(); } catch (e) { console.warn('TrainFill ' + name + ':', e && e.message); } },
-  run() { return (this.running ||= this.fill().finally(() => { this.running = null; })); },
+  /* одна вкладка заполняет базу, остальные ждут (иначе две открытые вкладки создают учебных пациентов дважды) */
+  run() {
+    const go = () => this.fill();
+    const locked = typeof navigator !== 'undefined' && navigator.locks ? () => navigator.locks.request('addall-trainfill', go) : go;
+    return (this.running ||= locked().finally(() => { this.running = null; }));
+  },
   async fill() {
     if (!TRAIN || !Auth.user) return false;
     if (await this.done()) { this.ready = true; return false; }
