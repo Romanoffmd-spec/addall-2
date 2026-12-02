@@ -143,7 +143,7 @@ const TrainInbox = {
     /* ручные загрузки: их подтверждает координатор */
     add(r0, null, person());
     if (known) add(r0, null, known);
-    st = { v: 3, sources, items };
+    st = { v: 4, sources, items };
     for (const [i, item] of st.items.entries()) { try { st.items[i] = await this.parse(item); } catch (e) { st.items[i] = { ...item, status: 'error', error: e.message }; } }
     for (const [i, item] of st.items.entries()) {
       if (item.status !== 'review' || item.manual) continue;
