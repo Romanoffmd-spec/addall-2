@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- Политика безопасности: страница загружает скрипты только с сайта AddAll и Firebase и обращается только к перечисленным адресам (Firebase, ИИ, PubMed, Crossref). Чужой скрипт, внедрённый через данные, не сможет ни загрузиться, ни отправить данные на посторонний адрес. Новый адрес ИИ нужно добавить в connect-src. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; script-src 'self' file: 'unsafe-inline' 'unsafe-eval' https://www.gstatic.com; connect-src 'self' file: blob: data: https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com https://api.anthropic.com http://localhost:11434 http://127.0.0.1:11434 https://api.crossref.org https://eutils.ncbi.nlm.nih.gov; img-src 'self' file: data: blob: https:; style-src 'self' file: 'unsafe-inline'; font-src 'self' file: data:; frame-src 'self' file: blob: data: https://*.firebaseapp.com; worker-src 'self' file: blob:; media-src 'self' file: blob: data:; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; script-src 'self' file: 'unsafe-inline' 'unsafe-eval' https://www.gstatic.com; connect-src 'self' file: blob: data: https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com https://api.anthropic.com http://localhost:11434 http://127.0.0.1:11434 https://*.ngrok-free.app https://*.ngrok-free.dev https://*.ngrok.app https://api.crossref.org https://eutils.ncbi.nlm.nih.gov; img-src 'self' file: data: blob: https:; style-src 'self' file: 'unsafe-inline'; font-src 'self' file: data:; frame-src 'self' file: blob: data: https://*.firebaseapp.com; worker-src 'self' file: blob:; media-src 'self' file: blob: data:; object-src 'none'; base-uri 'self'; form-action 'self'">
 <meta name="referrer" content="no-referrer">
 <script>try{document.documentElement.setAttribute('data-theme',localStorage.getItem('addall2.theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'))}catch(e){}</script>
 <title>AddAll 2.0 · платформа клинических регистров</title>
@@ -36,7 +36,7 @@
 <script src="js/pages.js?v=20261201a"></script>
 <script src="js/modules.js?v=20261201a"></script>
 <script src="js/document-schema.js?v=20261201a"></script>
-<script src="js/ai.js?v=20261201a"></script>
+<script src="js/ai.js?v=20261202a"></script>
 <script src="js/document-inbox.js?v=20261201a"></script>
 <script src="js/qa.js?v=20261201a"></script>
 <script src="js/trials.js?v=20261201a"></script>
