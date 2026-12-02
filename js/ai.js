@@ -6,7 +6,13 @@ const AI = {
      Своя важнее: локальная модель на одном компьютере не ломает ИИ на других устройствах. Ключ API хранится только в браузере. */
   device() { try { return JSON.parse(localStorage.getItem('addall2.ai.device') || 'null') || {}; } catch (e) { return {}; } },
   cfg() {
-    const dev = this.device(), shared = { ...(Settings.data.ai || { provider: 'none' }) };
+    /* общая настройка из основной базы запоминается в браузере: в учебном режиме (своя база) коллеги пользуются тем же ИИ-сервером */
+    let base = Settings.data.ai;
+    try {
+      if (!TRAIN && base) { const c = { ...base }; delete c.key; localStorage.setItem('addall2.ai.shared', JSON.stringify(c)); }
+      if (TRAIN && (!base || !base.provider || base.provider === 'none')) base = JSON.parse(localStorage.getItem('addall2.ai.shared') || 'null') || base;
+    } catch (e) { }
+    const dev = this.device(), shared = { ...(base || { provider: 'none' }) };
     delete shared.key;
     return dev.provider ? dev : { ...shared, key: dev.key || '' };
   },
@@ -90,7 +96,9 @@ ${JSON.stringify(schema)}
     if (c.provider === 'ollama') {
       if (doc.pdf && !doc.text) throw new Error('В PDF нет текстового слоя (скан). Для локальной модели сохраните страницы как изображения или вставьте текст.');
       const msg = { role: 'user', content: prompt + (doc.text ? '\n\nДОКУМЕНТ:\n' + doc.text : '') }; if (doc.image) msg.images = [doc.image];
-      const r = await fetch((c.url || 'http://localhost:11434').replace(/\/$/, '') + '/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: c.model || 'qwen2.5:7b', messages: [msg], stream: false, format: 'json',
+      /* ИИ-сервер через туннель ngrok (бесплатный тариф): заголовок убирает страницу-предупреждение ngrok */
+      const ollamaHeaders = { 'content-type': 'application/json', ...(/ngrok/i.test(c.url || '') ? { 'ngrok-skip-browser-warning': '1' } : {}) };
+      const r = await fetch((c.url || 'http://localhost:11434').replace(/\/$/, '') + '/api/chat', { method: 'POST', headers: ollamaHeaders, body: JSON.stringify({ model: c.model || 'qwen2.5:7b', messages: [msg], stream: false, format: 'json',
         /* рассуждающие модели (Qwen3, DeepSeek-R1) без рассуждений отвечают в разы быстрее; окно 32 тыс. токенов, чтобы выписка не обрезалась */
         ...(/qwen3|deepseek-r1|magistral|gpt-oss/i.test(c.model || '') ? { think: false } : {}), options: { temperature: 0, num_ctx: Number(c.ctx) || 32768 } }) });
       if (!r.ok) throw new Error('Ollama: ' + r.status + ' ' + (await r.text()).slice(0, 200));
