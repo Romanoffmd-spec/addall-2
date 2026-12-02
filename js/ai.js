@@ -22,6 +22,15 @@ const AI = {
   DOWN: 'ИИ-сервер сейчас недоступен: компьютер с моделью выключен или без интернета. Попробуйте позже.',
   async net(c, url, opts) { try { return await fetch(url, opts); } catch (e) { throw new Error(c.server ? this.DOWN : 'Нет связи с моделью: ' + e.message); } },
   SERVER: { provider: 'ollama', model: 'qwen3.5:9b', url: 'https://hertz-agile-primary.ngrok-free.dev', server: true },
+  /* ключ доступа к ИИ-серверу (туннелю): хранится в общих настройках (s_settings, читают только вошедшие сотрудники), в репозитории его нет.
+     Туннель отклоняет запросы без него (403). В учебном режиме своя база, поэтому ключ из основной базы запоминается в браузере. */
+  gate() {
+    try {
+      if (!TRAIN && Settings.data.aiGate) localStorage.setItem('addall2.ai.gate', Settings.data.aiGate);
+      return (!TRAIN && Settings.data.aiGate) || localStorage.getItem('addall2.ai.gate') || '';
+    } catch (e) { return Settings.data.aiGate || ''; }
+  },
+  NOGATE: 'ИИ-сервер отклонил запрос: нет ключа доступа или он устарел. Администратору: Настройки, блок «ИИ-ассистент», поле «Ключ доступа к ИИ-серверу».',
   ready() { const c = this.cfg(); return c.provider && c.provider !== 'none'; },
   local() { return this.cfg().provider === 'ollama'; },
 
@@ -105,12 +114,14 @@ ${JSON.stringify(schema)}
       const LIM = Math.max(20000, 90000 - prompt.length), body = doc.text && doc.text.length > LIM ? doc.text.slice(0, Math.round(LIM * .6)) + '\n\n[... середина документа пропущена: документ слишком длинный для модели ...]\n\n' + doc.text.slice(-Math.round(LIM * .4)) : doc.text;
       const msg = { role: 'user', content: prompt + (body ? '\n\nДОКУМЕНТ:\n' + body : '') }; if (doc.image) msg.images = [doc.image];
       /* ИИ-сервер через туннель ngrok (бесплатный тариф): заголовок убирает страницу-предупреждение ngrok */
-      const ollamaHeaders = { 'content-type': 'application/json', ...(/ngrok/i.test(c.url || '') ? { 'ngrok-skip-browser-warning': '1' } : {}) };
+      const tunnel = c.server || /ngrok/i.test(c.url || ''), gate = tunnel ? this.gate() : '';
+      const ollamaHeaders = { 'content-type': 'application/json', ...(tunnel ? { 'ngrok-skip-browser-warning': '1' } : {}), ...(gate ? { 'x-addall-key': gate } : {}) };
       const r = await this.net(c, (c.url || 'http://localhost:11434').replace(/\/$/, '') + '/api/chat', { method: 'POST', headers: ollamaHeaders, body: JSON.stringify({ model: c.model || 'qwen2.5:7b', messages: [msg], stream: false, format: 'json',
         /* рассуждающие модели (Qwen3, DeepSeek-R1) без рассуждений отвечают в разы быстрее; окно 32 тыс. токенов, чтобы выписка не обрезалась */
         ...(/qwen3|deepseek-r1|magistral|gpt-oss/i.test(c.model || '') ? { think: false } : {}), options: { temperature: 0, num_ctx: Number(c.ctx) || 32768 } }) });
       if (!r.ok) {
         if (c.server && [404, 502, 503, 504].includes(r.status)) throw new Error(this.DOWN);
+        if (tunnel && r.status === 403) throw new Error(this.NOGATE);
         const t = (await r.text()).slice(0, 300);
         if (/exceeds the available context|context length/i.test(t)) throw new Error('Документ слишком длинный для модели. Загрузите отдельно выписку или протокол операции.');
         throw new Error('Ollama: ' + r.status + ' ' + t.slice(0, 200));
@@ -377,6 +388,7 @@ ${JSON.stringify(schema)}
       <div class="fld"><label class="flab">Модель</label><input class="inp" id="ai_m" value="${esc(c.model || '')}" placeholder="qwen3.5:9b / claude-sonnet-5-5"></div>
       <div class="fld"><label class="flab">Адрес сервера</label><input class="inp" id="ai_u" value="${esc(c.url || '')}" placeholder="http://localhost:11434"></div>
       <div class="fld"><label class="flab">API-ключ</label><input class="inp" type="password" id="ai_k" value="${esc(c.key || '')}" placeholder="не нужен для Ollama" autocomplete="off"></div></div>
+      ${!TRAIN ? `<div class="fld"><label class="flab">Ключ доступа к ИИ-серверу (туннель)</label><input class="inp" type="password" id="ai_g" value="${esc(Settings.data.aiGate || '')}" autocomplete="off" placeholder="задаёт администратор"><p class="help">Общий для всех сотрудников, хранится в настройках платформы, а не в коде сайта. Тот же ключ должен стоять в policy.yml туннеля.</p></div>` : ''}
       <label class="chk"><input type="checkbox" id="ai_dev" ${this.device().provider || !Settings.data.ai?.provider || Settings.data.ai?.provider === 'none' ? 'checked' : ''}> только на этом устройстве (для локальной модели на этом компьютере)</label>
       <p class="help">Локальная модель: Ollama на этом компьютере, данные пациентов не покидают его. Ключ API хранится только в этом браузере и никуда не отправляется, кроме самого сервиса ИИ. Без отметки «только на этом устройстве» провайдер и модель становятся общими для всех устройств, ключ всё равно остаётся только здесь.</p>
       <div class="row"><button class="btn" id="ai_s">Сохранить</button><button class="btn" id="ai_test">Проверить связь</button><span id="ai_tr" class="muted"></span></div></div>`;
@@ -389,6 +401,7 @@ ${JSON.stringify(schema)}
         localStorage.setItem('addall2.ai.device', JSON.stringify(key ? { key } : {}));
         Settings.data.ai = v; await DB.rawPut('settings', Settings.data);
       }
+      const g = $('#ai_g'); if (g && g.value.trim() !== (Settings.data.aiGate || '')) { Settings.data.aiGate = g.value.trim(); await DB.rawPut('settings', Settings.data); }
       /* ключ, сохранённый раньше в общих настройках, убирается оттуда */
       if (Settings.data.ai && 'key' in Settings.data.ai) { delete Settings.data.ai.key; await DB.rawPut('settings', Settings.data); }
     };
