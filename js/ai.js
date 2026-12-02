@@ -101,13 +101,20 @@ ${JSON.stringify(schema)}
     }
     if (c.provider === 'ollama') {
       if (doc.pdf && !doc.text) throw new Error('В PDF нет текстового слоя (скан). Для локальной модели сохраните страницы как изображения или вставьте текст.');
-      const msg = { role: 'user', content: prompt + (doc.text ? '\n\nДОКУМЕНТ:\n' + doc.text : '') }; if (doc.image) msg.images = [doc.image];
+      /* окно модели 32 тыс. токенов (около 100 тыс. знаков): из очень длинного документа (вся история болезни) берутся начало и конец, где обычно диагноз, операция и выписка */
+      const LIM = Math.max(20000, 90000 - prompt.length), body = doc.text && doc.text.length > LIM ? doc.text.slice(0, Math.round(LIM * .6)) + '\n\n[... середина документа пропущена: документ слишком длинный для модели ...]\n\n' + doc.text.slice(-Math.round(LIM * .4)) : doc.text;
+      const msg = { role: 'user', content: prompt + (body ? '\n\nДОКУМЕНТ:\n' + body : '') }; if (doc.image) msg.images = [doc.image];
       /* ИИ-сервер через туннель ngrok (бесплатный тариф): заголовок убирает страницу-предупреждение ngrok */
       const ollamaHeaders = { 'content-type': 'application/json', ...(/ngrok/i.test(c.url || '') ? { 'ngrok-skip-browser-warning': '1' } : {}) };
       const r = await this.net(c, (c.url || 'http://localhost:11434').replace(/\/$/, '') + '/api/chat', { method: 'POST', headers: ollamaHeaders, body: JSON.stringify({ model: c.model || 'qwen2.5:7b', messages: [msg], stream: false, format: 'json',
         /* рассуждающие модели (Qwen3, DeepSeek-R1) без рассуждений отвечают в разы быстрее; окно 32 тыс. токенов, чтобы выписка не обрезалась */
         ...(/qwen3|deepseek-r1|magistral|gpt-oss/i.test(c.model || '') ? { think: false } : {}), options: { temperature: 0, num_ctx: Number(c.ctx) || 32768 } }) });
-      if (!r.ok) { if (c.server && [404, 502, 503, 504].includes(r.status)) throw new Error(this.DOWN); throw new Error('Ollama: ' + r.status + ' ' + (await r.text()).slice(0, 200)); }
+      if (!r.ok) {
+        if (c.server && [404, 502, 503, 504].includes(r.status)) throw new Error(this.DOWN);
+        const t = (await r.text()).slice(0, 300);
+        if (/exceeds the available context|context length/i.test(t)) throw new Error('Документ слишком длинный для модели. Загрузите отдельно выписку или протокол операции.');
+        throw new Error('Ollama: ' + r.status + ' ' + t.slice(0, 200));
+      }
       return (await r.json()).message?.content || '';
     }
     if (c.provider === 'openai') {
