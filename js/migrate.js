@@ -172,7 +172,7 @@ const Migrate = {
     const dropped = { total: 0, section: 0, repeat: 0 };
     const out = [];
     for (const r0 of rows) {
-      const r = head.map((_, c) => String(r0?.[c] ?? '').replace(/\u00a0/g, ' ').trim());
+      const r = head.map((_, c) => String(r0?.[c] ?? '').replace(/ /g, ' ').trim());
       const filled = r.filter(Boolean);
       if (!filled.length) continue;
       if (/^(итого|всего|сумма|среднее|подпись|ответственн|исполнитель|заведующ|составил|примечани[ея]\s*:)/i.test(filled[0])) { dropped.total++; continue; }
@@ -561,7 +561,7 @@ const Migrate = {
     if (a.label && typeof a.label === 'string') c.label = a.label.replace(/\s+/g, ' ').trim().slice(0, 120);
     if (this.GROUPS.some(g => g[0] === a.group)) c.group = a.group;
     if (a.skip === true && !values.some(v => v.length > 40)) c.skip = true;
-    if (a.map && typeof a.map === 'object' && ['select', 'multiselect'].includes(this.TYPES.some(t => t[0] === a.type) ? a.type : c.type)) {
+    if (a.map && typeof a.map === 'object') {
       const map = { ...c.map };
       for (const [raw, val] of Object.entries(a.map)) if (raw && typeof val === 'string' && val.trim()) map[this.key(raw)] = val.trim().slice(0, 120);
       const count = new Map();
@@ -663,6 +663,7 @@ Routes.migrate = async (main) => {
     const ai = $('#mgAI', main);
     if (ai) ai.onclick = () => runAI();
     if (Migrate.aiBusy) { const go = $('#mgGo', main); if (go) go.disabled = true; }
+    if (ai) ai.onclick = async () => { ai.disabled = true; ai.textContent = 'ИИ думает…'; try { const n = await Migrate.refineAI(s); toast('ИИ уточнил столбцов: ' + n); draw(); } catch (error) { toast('ИИ: ' + error.message, 'err'); ai.disabled = false; } };
     $('#mgGo', main).onclick = async () => {
       if (!s.name.trim()) return toast('Укажите название регистра', 'err');
       if (!Migrate.plan(s).forms.length) return toast('Ни один столбец не попадает в формы', 'err');
