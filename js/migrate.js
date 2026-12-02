@@ -561,7 +561,7 @@ const Migrate = {
     if (a.label && typeof a.label === 'string') c.label = a.label.replace(/\s+/g, ' ').trim().slice(0, 120);
     if (this.GROUPS.some(g => g[0] === a.group)) c.group = a.group;
     if (a.skip === true && !values.some(v => v.length > 40)) c.skip = true;
-    if (a.map && typeof a.map === 'object') {
+    if (a.map && typeof a.map === 'object' && ['select', 'multiselect'].includes(this.TYPES.some(t => t[0] === a.type) ? a.type : c.type)) {
       const map = { ...c.map };
       for (const [raw, val] of Object.entries(a.map)) if (raw && typeof val === 'string' && val.trim()) map[this.key(raw)] = val.trim().slice(0, 120);
       const count = new Map();
