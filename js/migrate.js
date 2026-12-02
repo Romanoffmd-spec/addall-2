@@ -49,8 +49,25 @@ const Migrate = {
     if (!files['word/document.xml']) throw new Error('В файле Word не найден текст');
     const doc = new DOMParser().parseFromString(new TextDecoder().decode(files['word/document.xml']), 'application/xml');
     const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-    const tables = [...doc.getElementsByTagNameNS(W, 'tbl')].map(tbl => [...tbl.getElementsByTagNameNS(W, 'tr')].filter(tr => tr.parentNode === tbl).map(tr =>
-      [...tr.getElementsByTagNameNS(W, 'tc')].filter(tc => tc.parentNode === tr).map(tc => [...tc.getElementsByTagNameNS(W, 'p')].map(pp => [...pp.getElementsByTagNameNS(W, 't')].map(t => t.textContent).join('')).filter(Boolean).join(' ').trim())));
+    const own = (el, tag) => [...el.getElementsByTagNameNS(W, tag)].filter(x => x.parentNode === el);
+    const prop = (tc, tag) => { const pr = own(tc, 'tcPr')[0]; return pr ? own(pr, tag)[0] || null : null; };
+    /* объединённые ячейки: по горизонтали (gridSpan) значение остаётся в первом столбце, остальные пустые; по вертикали (vMerge) значение повторяется вниз */
+    const tables = [...doc.getElementsByTagNameNS(W, 'tbl')].map(tbl => {
+      const out = [];
+      for (const tr of own(tbl, 'tr')) {
+        const row = [];
+        for (const tc of own(tr, 'tc')) {
+          let value = [...tc.getElementsByTagNameNS(W, 'p')].map(pp => [...pp.getElementsByTagNameNS(W, 't')].map(t => t.textContent).join('')).filter(Boolean).join(' ').trim();
+          const vm = prop(tc, 'vMerge');
+          if (vm && vm.getAttributeNS(W, 'val') !== 'restart' && out.length) value = out[out.length - 1][row.length] ?? value;
+          row.push(value);
+          const span = Number(prop(tc, 'gridSpan')?.getAttributeNS(W, 'val') || 1);
+          for (let k = 1; k < span; k++) row.push('');
+        }
+        out.push(row);
+      }
+      return out;
+    });
     const best = tables.sort((a, b) => b.length * (b[0]?.length || 0) - a.length * (a[0]?.length || 0))[0];
     if (!best || best.length < 2) throw new Error('В документе Word нет таблицы с данными. Регистр переносится из таблицы: строка на пациента или на случай, столбцы это поля');
     return best;
@@ -59,10 +76,16 @@ const Migrate = {
     const files = await this.unzip(file, n => /\.csv$/i.test(n) || /\.zip$/i.test(n));
     const csv = Object.keys(files).filter(n => /\.csv$/i.test(n)).sort((a, b) => (/_all\.csv$/i.test(b) - /_all\.csv$/i.test(a)) || files[b].length - files[a].length)[0];
     if (csv) this.innerName = csv.split('/').pop().replace(/_all\.csv$/i, '.csv');
-    if (csv) return parseCSV(new TextDecoder().decode(files[csv]).replace(/^\uFEFF/, ''));
+    if (csv) return parseCSV(this.text(files[csv]));
     const inner = Object.keys(files).find(n => /\.zip$/i.test(n));
     if (inner) return this.notionZip(new File([files[inner]], inner));
     throw new Error('В архиве не найдена таблица CSV. Экспортируйте базу Notion в формате Markdown & CSV');
+  },
+  /* текст файла: UTF-8, а если файл сохранён русским Excel (Windows-1251), то в этой кодировке */
+  text(bytes) {
+    let t;
+    try { t = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch (e) { t = new TextDecoder('windows-1251').decode(bytes); }
+    return t.replace(/^\uFEFF/, '');
   },
   async read(file) {
     const name = file.name.toLowerCase();
@@ -72,7 +95,7 @@ const Migrate = {
     else if (name.endsWith('.docx')) rows = await this.docxTable(file);
     else if (name.endsWith('.zip')) rows = await this.notionZip(file);
     else if (/\.(csv|tsv|txt)$/.test(name)) {
-      const text = (await file.text()).replace(/^\uFEFF/, '');
+      const text = this.text(new Uint8Array(await file.arrayBuffer()));
       rows = name.endsWith('.tsv') || (text.split('\n')[0].split('\t').length > 2 && !text.split('\n')[0].includes(';')) ? text.split(/\r?\n/).map(l => l.split('\t')) : parseCSV(text);
     } else if (name.endsWith('.xls') || name.endsWith('.doc')) throw new Error('Старый формат .xls или .doc: откройте файл и сохраните как .xlsx или .docx');
     else throw new Error('Поддерживаются Excel (.xlsx), CSV, Word (.docx) с таблицей и экспорт Notion (.csv или .zip)');
@@ -85,9 +108,31 @@ const Migrate = {
   },
 
   /* ---------- распознавание ---------- */
-  num(v) { const s = String(v).replace(/\s/g, '').replace(',', '.'); return /^[-+]?\d+(\.\d+)?$/.test(s) ? Number(s) : null; },
+  /* число, в том числе «1 234,5» и с единицей измерения: «200 мл», «35%» */
+  num(v) {
+    const s = String(v).trim().replace(/(\d)\s+(?=\d)/g, '$1').replace(',', '.');
+    const m = s.match(/^([-+]?\d+(?:\.\d+)?)\s*(?:%|°|[a-zа-яё]{2,6}\.?)?$/i);
+    return m ? Number(m[1]) : null;
+  },
   yes(v) { const s = String(v).trim().toLowerCase(); return ['да', 'yes', 'y', '+', 'true', 'есть', 'имеется', 'д'].includes(s) ? 'да' : ['нет', 'no', 'n', '-', 'false', 'отсутствует', 'н'].includes(s) ? 'нет' : null; },
-  day(v) { return Recon.day(v) || ''; },
+  MONTHS: { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12, янв: 1, фев: 2, мар: 3, апр: 4, мая: 5, май: 5, июн: 6, июл: 7, авг: 8, сен: 9, окт: 10, ноя: 11, дек: 12 },
+  /* дата из ячейки. serial: столбец по смыслу дата, тогда число Excel (дни с 1900 года) тоже дата; в остальных столбцах числа датами не считаются */
+  day(v, serial = false) {
+    let s = String(v ?? '').trim();
+    if (!s) return '';
+    if (/^\d+(\.\d+)?$/.test(s)) {
+      const n = Number(s);
+      if (!serial || /^\d{4}$/.test(s) || n < 367 || n >= 80000) return '';
+      return calendarDay(new Date(Date.UTC(1899, 11, 30) + Math.floor(n) * 86400000).toISOString().slice(0, 10)) || '';
+    }
+    s = s.replace(/(?:,?\s+|T)\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:[ap]\.?m\.?)?(?:Z|[+-]\d{2}:?\d{2})?$/i, '').trim();
+    const en = s.match(/^([a-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4})$/i), ru = s.match(/^(\d{1,2})\s+([а-яё]{3})[а-яё]*\.?\s+(\d{4})(?:\s*г\.?)?$/i);
+    const mk = (d, m, y) => m ? calendarDay(y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0')) || '' : '';
+    if (en) return mk(en[2], this.MONTHS[en[1].toLowerCase()], en[3]);
+    if (ru) return mk(ru[1], this.MONTHS[ru[2].toLowerCase()], ru[3]);
+    return Recon.day(s) || '';
+  },
+  dateish: h => /дата|date|д\.\s?р|рожд|время|time|срок|когда/i.test(h),
   slug(h, used) {
     const tr = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'c', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya', қ: 'k', ғ: 'g', ү: 'u', ұ: 'u', ң: 'n', ө: 'o', һ: 'h', ә: 'a', і: 'i' };
     let k = String(h).toLowerCase().split('').map(c => tr[c] ?? c).join('').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 28) || 'f';
@@ -102,7 +147,7 @@ const Migrate = {
     const s = h.toLowerCase();
     if (/(№|номер|n|#).*(иб|ист|карт)|^иб$|история болезни|мед.?карт/.test(s)) return 'localId';
     if (/^иин|иин\b|iin/.test(s)) return 'iin';
-    if (/^фио$|ф\.и\.о|фио пациента|^пациент$/.test(s)) return 'fio';
+    if (/^фио$|ф\.и\.о|фио пациента|^пациент$|^name$/.test(s)) return 'fio';
     if (/^фамилия/.test(s)) return 'lastName';
     if (/^имя$/.test(s)) return 'firstName';
     if (/^отчество/.test(s)) return 'middleName';
@@ -114,15 +159,18 @@ const Migrate = {
     const v = values.filter(x => x !== '');
     if (!v.length) return { type: 'text' };
     const share = f => v.filter(f).length / v.length;
-    if (share(x => this.day(x)) >= .85 && !share(x => this.num(x) != null && !/^\d{5}$/.test(x))) return { type: 'date' };
+    const serial = this.dateish(h);
+    if (share(x => this.day(x, serial)) >= .85 && (serial || !share(x => this.num(x) != null))) return { type: 'date' };
     if (share(x => this.yes(x)) >= .95) return { type: 'yesno' };
     const distinct = [...new Set(v)];
     if (/коммент|примеч|описан|заключен|протокол|замечан|note|comment/i.test(h)) return { type: v.reduce((s, x) => s + x.length, 0) / v.length > 60 ? 'textarea' : 'text' };
     if (share(x => this.num(x) != null) >= .8 && !(distinct.length <= 6 && /степен|класс|grade|стади|asa|ecog/i.test(h))) return { type: 'number' };
-    const multi = v.filter(x => /[;\n]/.test(x));
-    if (multi.length / v.length > .2) {
-      const parts = new Set(v.flatMap(x => x.split(/[;\n]/).map(s => s.trim()).filter(Boolean)));
-      if (parts.size <= 25) return { type: 'multiselect', options: this.opts(v.flatMap(x => x.split(/[;\n]/).map(s => s.trim()).filter(Boolean))) };
+    /* несколько значений в ячейке: через «;» или перенос строки, а также через запятую (так выгружает Notion), если части короткие и повторяются */
+    for (const [re, sep] of [[/[;\n]/, ';'], [/,\s*/, ',']]) {
+      const multi = v.filter(x => re.test(x));
+      if (multi.length / v.length <= .2) continue;
+      const all = v.flatMap(x => x.split(re).map(s => s.trim()).filter(Boolean)), parts = new Set(all.map(x => x.toLowerCase()));
+      if (parts.size <= 25 && (sep === ';' || (all.length > parts.size && all.every(x => x.length <= 30 && this.num(x) == null)))) return { type: 'multiselect', options: this.opts(all), sep };
     }
     const avg = v.reduce((s, x) => s + x.length, 0) / v.length;
     const fewKinds = new Set(v.map(x => x.toLowerCase())).size;
@@ -145,7 +193,7 @@ const Migrate = {
       const values = table.rows.map(r => r[i] || '');
       const role = this.patientRole(h);
       const d = this.detect(h, values);
-      return { i, head: h, label: h, role, type: d.type, options: d.options || [], group: role ? '' : this.group(h), key: this.slug(h, used), skip: !values.some(Boolean),
+      return { i, head: h, label: h, role, type: d.type, options: d.options || [], sep: d.sep || ';', serial: this.dateish(h), group: role ? '' : this.group(h), key: this.slug(h, used), skip: !values.some(Boolean),
         filled: values.filter(Boolean).length, sample: [...new Set(values.filter(Boolean))].slice(0, 3) };
     });
     /* если нет отдельной даты события, форма получает дату операции/включения из ближайшего столбца-даты */
@@ -176,7 +224,7 @@ const Migrate = {
     const reg = blankRegistry(st.name || 'Мой регистр');
     reg.description = 'Перенесён из файла «' + (st.fileName || '') + '» мастером переноса ' + fmtDate(today()) + '.';
     reg.status = 'черновик';
-    reg.eventTypes = plan.forms.map(f => ({ id: f.id, name: f.name, color: f.color, single: f.single, dateLabel: f.dateCol ? f.dateCol.label : 'Дата', sections: [{ id: uid('s'), title: f.name, fields: f.fields.filter(c => c !== f.dateCol).map(c => this.field(c)) }] }));
+    reg.eventTypes = plan.forms.map(f => ({ id: f.id, name: f.name, color: f.color, single: f.single, dateLabel: f.dateCol ? f.dateCol.label : 'Дата', sections: [{ id: uid('s'), title: f.name, fields: f.fields.map(c => this.field(c)) }] }));
     if (!reg.eventTypes.length) reg.eventTypes = blankRegistry('x').eventTypes;
     reg.keyDates = { start: reg.eventTypes.find(e => e.id === 'op')?.id || reg.eventTypes[0].id };
     reg.migration = { file: st.fileName || '', at: nowISO(), rows: st.table.rows.length };
@@ -187,10 +235,10 @@ const Migrate = {
     if (!v) return { empty: true };
     switch (c.type) {
       case 'number': { const n = this.num(v); return n == null ? { bad: true } : { v: n }; }
-      case 'date': { const d = this.day(v); return d ? { v: d } : { bad: true }; }
+      case 'date': { const d = this.day(v, c.serial); return d ? { v: d } : { bad: true }; }
       case 'yesno': { const y = this.yes(v); return y ? { v: y } : { bad: true }; }
       case 'select': { const o = c.options.find(x => x.toLowerCase() === v.toLowerCase()); return o ? { v: o } : { bad: true }; }
-      case 'multiselect': { const parts = v.split(/[;\n]/).map(s => s.trim()).filter(Boolean); const ok = parts.map(p => c.options.find(x => x.toLowerCase() === p.toLowerCase())); return ok.every(Boolean) ? { v: ok } : { bad: true }; }
+      case 'multiselect': { const parts = v.split(c.sep === ',' ? /[,;\n]/ : /[;\n]/).map(s => s.trim()).filter(Boolean); const ok = parts.map(p => c.options.find(x => x.toLowerCase() === p.toLowerCase())); return ok.every(Boolean) ? { v: ok } : { bad: true }; }
       default: return { v };
     }
   },
@@ -198,10 +246,21 @@ const Migrate = {
     const get = role => { const c = st.cols.find(x => !x.skip && x.role === role); return c ? String(row[c.i] || '').trim() : ''; };
     let last = get('lastName'), first = get('firstName'), middle = get('middleName');
     const fio = get('fio');
-    if (fio && !last) [last = '', first = '', middle = ''] = fio.split(/\s+/);
+    if (fio && !last) { const w = fio.split(/\s+/); [last = '', first = ''] = w; middle = w.slice(2).join(' '); }
     const sexRaw = get('sex').toLowerCase();
     const sex = /^(м|муж|m|male)/.test(sexRaw) ? 'М' : /^(ж|жен|f|female)/.test(sexRaw) ? 'Ж' : '';
-    return { localId: get('localId'), lastName: last, firstName: first, middleName: middle, birthDate: this.day(get('birthDate')) || '', sex, iin: get('iin').replace(/\D/g, '') };
+    return { localId: get('localId'), lastName: last, firstName: first, middleName: middle, birthDate: this.day(get('birthDate'), true) || '', sex, iin: get('iin').replace(/\D/g, '') };
+  },
+  /* один пациент: по № ИБ, иначе по ФИО и дате рождения; без них каждая строка отдельно */
+  pkey(p, r) { return p.localId ? 'id:' + p.localId.toUpperCase() : (p.lastName || p.firstName) ? 'n:' + [p.lastName, p.firstName, p.middleName, p.birthDate].join('|').toLowerCase() : 'row:' + r; },
+  /* что строка даёт каждой форме: данные, нераспознанные ячейки, дата записи */
+  forms(plan, row) {
+    const first = plan.anyDate ? this.day(row[plan.anyDate.i], plan.anyDate.serial) : '';
+    return plan.forms.map(f => {
+      const data = {}, bad = [];
+      for (const c of f.fields) { const x = this.convert(c, row[c.i]); if (x.bad) bad.push({ c, raw: String(row[c.i]).trim() }); else if (!x.empty) data[c.key] = x.v; }
+      return { f, data, bad, date: (f.dateCol && data[f.dateCol.key]) || first || today(), any: Object.keys(data).length > 0 || bad.length > 0 };
+    });
   },
   summary(st) {
     const plan = this.plan(st);
@@ -209,62 +268,54 @@ const Migrate = {
     let records = 0;
     for (const [r, row] of st.table.rows.entries()) {
       const p = this.person(st, row);
-      keys.add(p.localId || [p.lastName, p.firstName, p.birthDate].join('|') || 'row' + r);
-      for (const f of plan.forms) {
-        let any = false;
-        for (const c of f.fields) { const x = this.convert(c, row[c.i]); if (!x.empty) any = true; if (x.bad) bad.push({ r, c, raw: row[c.i] }); }
-        if (any) records++;
-      }
+      keys.add(this.pkey(p, r));
+      for (const x of this.forms(plan, row)) { for (const b of x.bad) bad.push({ r, c: b.c, raw: b.raw }); if (x.any) records++; }
     }
     return { plan, patients: keys.size, records, bad };
   },
   async commit(st, onStep = () => {}) {
     const { plan } = this.summary(st);
+    const total = st.table.rows.length;
     const reg = await DB.put('registries', this.registry(st, plan), 'перенос регистра из файла');
     const center = Auth.user.center || '';
-    const patients = new Map();
-    let events = 0, queries = 0;
-    const seen = new Set();
-    const bad = [];
+    const patients = new Map(), rowPatient = [];
+    /* 1. пациенты по одному: сайт выдаёт каждому сквозной номер, параллельная запись дала бы одинаковые */
     for (const [r, row] of st.table.rows.entries()) {
-      if (r % 25 === 0) onStep(r, st.table.rows.length);
-      const p = this.person(st, row);
-      const key = p.localId || [p.lastName, p.firstName, p.birthDate].join('|') || 'row' + r;
+      if (r % 25 === 0) onStep(r, total, 'пациенты');
+      const p = this.person(st, row), key = this.pkey(p, r);
       let patient = patients.get(key);
       if (!patient) {
         patient = await DB.put('patients', { registryId: reg.id, localId: p.localId || 'M-' + String(patients.size + 1).padStart(4, '0'), lastName: p.lastName || 'Без фамилии', firstName: p.firstName || '',
           middleName: p.middleName || '', birthDate: p.birthDate || '', sex: p.sex || '', ...(p.iin ? { iin: p.iin } : {}), consent: 'получено', vital: 'жив', center, data: {}, migrated: true }, 'перенос: пациент');
         patients.set(key, patient);
       }
-      const firstDate = plan.anyDate ? this.day(row[plan.anyDate.i]) : '';
-      for (const f of plan.forms) {
-        const data = {}; const rowBad = [];
-        for (const c of f.fields) {
-          if (c === f.dateCol) continue;
-          const x = this.convert(c, row[c.i]);
-          if (x.bad) rowBad.push({ c, raw: String(row[c.i]).trim() }); else if (!x.empty) data[c.key] = x.v;
-        }
-        if (!Object.keys(data).length && !rowBad.length) continue;
+      rowPatient[r] = patient;
+    }
+    /* 2. записи форм и запросы по данным пачками: так перенос в онлайн-версии идёт в разы быстрее */
+    const seen = new Set(), jobs = [], bad = [];
+    for (const [r, row] of st.table.rows.entries()) {
+      const patient = rowPatient[r];
+      for (const { f, data, bad: rowBad, date, any } of this.forms(plan, row)) {
+        if (!any) continue;
         /* полностью повторяющаяся строка того же пациента не создаёт вторую такую же запись */
         const sig = patient.id + '|' + f.id + '|' + JSON.stringify(data) + '|' + rowBad.map(b => b.raw).join('|');
         if (seen.has(sig)) continue;
         seen.add(sig);
-        const date = (f.dateCol && this.day(row[f.dateCol.i])) || firstDate || today();
-        const ev = await DB.put('events', { registryId: reg.id, patientId: patient.id, type: f.id, date, data, status: 'завершено', schemaVersion: reg.version, migrated: true }, 'перенос: запись');
-        events++;
-        for (const b of rowBad) {
-          bad.push({ row: r + 2, col: b.c.head, raw: b.raw, patient: pname(patient) });
-          if (queries < 500) {
-            await DB.put('queries', { eventId: ev.id, patientId: patient.id, registryId: reg.id, fieldKey: b.c.key, fieldLabel: b.c.label || b.c.head, valueAtRaise: b.raw, status: 'открыт', to: Auth.user.id,
-              thread: [{ by: Auth.user.id, name: Auth.user.name, ts: nowISO(), text: `При переносе из файла значение «${b.raw}» (строка ${r + 2}, столбец «${b.c.head}») не распознано как ${this.TYPES.find(t => t[0] === b.c.type)?.[1] || b.c.type}. Внесите правильное значение.` }] }, 'перенос: нераспознанное значение');
-            queries++;
-          }
-        }
+        jobs.push({ r, patient, ev: { registryId: reg.id, patientId: patient.id, type: f.id, date, data, status: 'завершено', schemaVersion: reg.version, migrated: true }, rowBad });
       }
     }
-    onStep(st.table.rows.length, st.table.rows.length);
-    await Audit.log('перенос регистра из файла «' + (st.fileName || '') + '»: пациентов ' + patients.size + ', записей ' + events, 'registries', reg.id, null, null);
-    return { reg, patients: patients.size, events, queries, bad };
+    const pool = async (items, fn, label) => { for (let k = 0; k < items.length; k += 16) { onStep(k, items.length, label); await Promise.all(items.slice(k, k + 16).map(fn)); } };
+    await pool(jobs, async job => { job.saved = await DB.put('events', job.ev, 'перенос: запись'); }, 'записи');
+    const qs = [];
+    for (const job of jobs) for (const b of job.rowBad) {
+      bad.push({ row: job.r + 2, col: b.c.head, raw: b.raw, patient: pname(job.patient) });
+      if (qs.length < 500) qs.push({ eventId: job.saved.id, patientId: job.patient.id, registryId: reg.id, fieldKey: b.c.key, fieldLabel: b.c.label || b.c.head, valueAtRaise: b.raw, status: 'открыт', to: Auth.user.id,
+        thread: [{ by: Auth.user.id, name: Auth.user.name, ts: nowISO(), text: `При переносе из файла значение «${b.raw}» (строка ${job.r + 2}, столбец «${b.c.head}») не распознано как ${this.TYPES.find(t => t[0] === b.c.type)?.[1] || b.c.type}. Внесите правильное значение.` }] });
+    }
+    await pool(qs, q => DB.put('queries', q, 'перенос: нераспознанное значение'), 'запросы');
+    onStep(total, total, 'готово');
+    await Audit.log('перенос регистра из файла «' + (st.fileName || '') + '»: пациентов ' + patients.size + ', записей ' + jobs.length, 'registries', reg.id, null, null);
+    return { reg, patients: patients.size, events: jobs.length, queries: qs.length, bad };
   },
 
   /* ---------- учебная таблица: вымышленный старый регистр отделения, как его обычно ведут в Excel ---------- */
@@ -368,7 +419,7 @@ Routes.migrate = async (main) => {
       if (!Migrate.plan(s).forms.length) return toast('Ни один столбец не попадает в формы', 'err');
       const btn = $('#mgGo', main); btn.disabled = true;
       try {
-        const res = await Migrate.commit(s, (i, n) => { $('#mgProg', main).textContent = `Перенос: ${i} из ${n} строк`; });
+        const res = await Migrate.commit(s, (i, n, what) => { $('#mgProg', main).textContent = what === 'готово' ? 'Завершаю…' : `Перенос (${what}): ${i} из ${n}`; });
         Migrate.st = null;
         $('#mgBody', main).innerHTML = `<section class="card" id="mgDone"><h3>Регистр перенесён</h3>
           <p>Создан регистр <b>${esc(res.reg.name)}</b>: пациентов ${res.patients}, записей ${res.events}.${res.bad.length ? ` Не распознано значений: ${res.bad.length}, на них заведены запросы по данным.` : ' Все значения распознаны.'}</p>
