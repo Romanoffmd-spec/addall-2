@@ -10,8 +10,9 @@ const TrainFill = {
   running: null,
   ready: false,
   REGS: [['tnt', 'Учебный регистр TNT (рак прямой кишки)', 14], ['hernia', 'Учебный регистр грыж', 12], ['surgaudit', 'Учебный хирургический аудит', 14]],
-  async done() { const s = await DB.get('settings', 'main'); return (s?.trainFilled || 0) >= this.VERSION; },
-  async mark() { const s = (await DB.get('settings', 'main')) || { id: 'main' }; await DB.rawPut('settings', { ...s, trainFilled: this.VERSION }); },
+  async done() { const s = await DB.get('settings', 'main'); return Math.max(s?.trainFilled || 0, Settings.data?.trainFilled || 0) >= this.VERSION; },
+  /* метка хранится и в Settings.data: иначе любое сохранение настроек затирало её, и база заполнялась повторно */
+  async mark() { const s = (await DB.get('settings', 'main')) || { id: 'main' }; await DB.rawPut('settings', { ...s, trainFilled: this.VERSION }); if (Settings.data) Settings.data.trainFilled = this.VERSION; },
   step: async (name, fn) => { try { await fn(); } catch (e) { console.warn('TrainFill ' + name + ':', e && e.message); } },
   run() { return (this.running ||= this.fill().finally(() => { this.running = null; })); },
   async fill() {
@@ -46,7 +47,9 @@ const TrainFill = {
       });
       /* 2. пациенты: в колоректальном регистре четыре учебные больницы для сравнения учреждений */
       await this.step('пациенты', async () => {
-        const regs = await Data.registries();
+        /* только учебные регистры платформы: созданные пользователем регистры не трогаем */
+        const own = new Set(['training-example', ...this.REGS.map(x => 'training-' + x[0])]);
+        const regs = (await Data.registries()).filter(r => own.has(r.id));
         for (const reg of regs) {
           const real = (await Data.patients(reg.id)).filter(p => !p.demoPatient).length;
           const want = reg.id === 'training-example' ? 32 : (this.REGS.find(x => 'training-' + x[0] === reg.id)?.[2] || 10);
