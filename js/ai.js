@@ -12,10 +12,16 @@ const AI = {
       if (!TRAIN && base) { const c = { ...base }; delete c.key; localStorage.setItem('addall2.ai.shared', JSON.stringify(c)); }
       if (TRAIN && (!base || !base.provider || base.provider === 'none')) base = JSON.parse(localStorage.getItem('addall2.ai.shared') || 'null') || base;
     } catch (e) { }
+    /* ИИ-сервер по умолчанию для всех (пилот, декабрь 2026): Qwen на компьютере разработчика через туннель ngrok.
+       Туннель пускает запросы только с сайта AddAll. Общая настройка на localhost другим устройствам не подходит, поэтому тоже заменяется. */
+    if (!base || !base.provider || base.provider === 'none' || (base.provider === 'ollama' && /localhost|127\.0\.0\.1/.test(base.url || 'http://localhost'))) base = this.SERVER;
     const dev = this.device(), shared = { ...(base || { provider: 'none' }) };
     delete shared.key;
     return dev.provider ? dev : { ...shared, key: dev.key || '' };
   },
+  DOWN: 'ИИ-сервер сейчас недоступен: компьютер с моделью выключен или без интернета. Попробуйте позже.',
+  async net(c, url, opts) { try { return await fetch(url, opts); } catch (e) { throw new Error(c.server ? this.DOWN : 'Нет связи с моделью: ' + e.message); } },
+  SERVER: { provider: 'ollama', model: 'qwen3.5:9b', url: 'https://hertz-agile-primary.ngrok-free.dev', server: true },
   ready() { const c = this.cfg(); return c.provider && c.provider !== 'none'; },
   local() { return this.cfg().provider === 'ollama'; },
 
@@ -98,10 +104,10 @@ ${JSON.stringify(schema)}
       const msg = { role: 'user', content: prompt + (doc.text ? '\n\nДОКУМЕНТ:\n' + doc.text : '') }; if (doc.image) msg.images = [doc.image];
       /* ИИ-сервер через туннель ngrok (бесплатный тариф): заголовок убирает страницу-предупреждение ngrok */
       const ollamaHeaders = { 'content-type': 'application/json', ...(/ngrok/i.test(c.url || '') ? { 'ngrok-skip-browser-warning': '1' } : {}) };
-      const r = await fetch((c.url || 'http://localhost:11434').replace(/\/$/, '') + '/api/chat', { method: 'POST', headers: ollamaHeaders, body: JSON.stringify({ model: c.model || 'qwen2.5:7b', messages: [msg], stream: false, format: 'json',
+      const r = await this.net(c, (c.url || 'http://localhost:11434').replace(/\/$/, '') + '/api/chat', { method: 'POST', headers: ollamaHeaders, body: JSON.stringify({ model: c.model || 'qwen2.5:7b', messages: [msg], stream: false, format: 'json',
         /* рассуждающие модели (Qwen3, DeepSeek-R1) без рассуждений отвечают в разы быстрее; окно 32 тыс. токенов, чтобы выписка не обрезалась */
         ...(/qwen3|deepseek-r1|magistral|gpt-oss/i.test(c.model || '') ? { think: false } : {}), options: { temperature: 0, num_ctx: Number(c.ctx) || 32768 } }) });
-      if (!r.ok) throw new Error('Ollama: ' + r.status + ' ' + (await r.text()).slice(0, 200));
+      if (!r.ok) { if (c.server && [404, 502, 503, 504].includes(r.status)) throw new Error(this.DOWN); throw new Error('Ollama: ' + r.status + ' ' + (await r.text()).slice(0, 200)); }
       return (await r.json()).message?.content || '';
     }
     if (c.provider === 'openai') {
